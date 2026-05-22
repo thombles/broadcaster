@@ -1,0 +1,154 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install ALSA development package
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+
+      - name: Run tests
+        run: go test ./...
+
+  build:
+    name: Build release assets
+    runs-on: ubuntu-latest
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - asset_name: broadcaster-server-linux-x86_64
+            package_path: ./server
+            binary_name: broadcaster-server
+            goos: linux
+            goarch: amd64
+            cgo_enabled: "0"
+          - asset_name: broadcaster-radio-linux-armhf
+            package_path: ./radio
+            binary_name: broadcaster-radio
+            goos: linux
+            goarch: arm
+            goarm: "7"
+            cgo_enabled: "1"
+            cc: arm-linux-gnueabihf-gcc
+            apt_compiler: gcc-arm-linux-gnueabihf
+            apt_arch: armhf
+            pkg_config_libdir: /usr/lib/arm-linux-gnueabihf/pkgconfig
+          - asset_name: broadcaster-radio-linux-arm64
+            package_path: ./radio
+            binary_name: broadcaster-radio
+            goos: linux
+            goarch: arm64
+            cgo_enabled: "1"
+            cc: aarch64-linux-gnu-gcc
+            apt_compiler: gcc-aarch64-linux-gnu
+            apt_arch: arm64
+            pkg_config_libdir: /usr/lib/aarch64-linux-gnu/pkgconfig
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install cross-compilation dependencies
+        if: matrix.cgo_enabled == '1'
+        run: |
+          native_arch="$(dpkg --print-architecture)"
+          target_arch="${{ matrix.apt_arch }}"
+          codename="$(. /etc/os-release && echo "${VERSION_CODENAME}")"
+
+          for sources_file in /etc/apt/sources.list.d/*.sources; do
+            [ -e "${sources_file}" ] || continue
+            sudo awk -v arch="${native_arch}" '
+              BEGIN { RS=""; ORS="\n\n" }
+              /^Types: deb/ && $0 !~ /^Architectures:/ {
+                sub(/^Types: deb\n/, "Types: deb\nArchitectures: " arch "\n")
+              }
+              { print }
+            ' "${sources_file}" | sudo tee "${sources_file}.tmp" >/dev/null
+            sudo mv "${sources_file}.tmp" "${sources_file}"
+          done
+
+          for sources_file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
+            [ -e "${sources_file}" ] || continue
+            sudo sed -i -E "s#^deb http#deb [arch=${native_arch}] http#" "${sources_file}"
+          done
+
+          cat <<EOF | sudo tee "/etc/apt/sources.list.d/ubuntu-ports-${target_arch}.sources" >/dev/null
+          Types: deb
+          Architectures: ${target_arch}
+          URIs: http://ports.ubuntu.com/ubuntu-ports
+          Suites: ${codename} ${codename}-updates ${codename}-security
+          Components: main restricted universe multiverse
+          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+          EOF
+
+          sudo dpkg --add-architecture ${{ matrix.apt_arch }}
+          sudo apt-get update
+          sudo apt-get install -y \
+            ${{ matrix.apt_compiler }} \
+            libasound2-dev:${{ matrix.apt_arch }} \
+            pkg-config
+
+      - name: Build binary
+        env:
+          CGO_ENABLED: ${{ matrix.cgo_enabled }}
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOARM: ${{ matrix.goarm }}
+          CC: ${{ matrix.cc }}
+          PKG_CONFIG_LIBDIR: ${{ matrix.pkg_config_libdir }}
+        run: |
+          mkdir -p dist/${{ matrix.asset_name }}
+          go build -trimpath -ldflags="-s -w" -o dist/${{ matrix.asset_name }}/${{ matrix.binary_name }} ${{ matrix.package_path }}
+
+      - name: Package asset
+        run: |
+          tar -C dist -cjf dist/${{ matrix.asset_name }}-${GITHUB_REF_NAME}.tar.bz2 ${{ matrix.asset_name }}
+
+      - name: Upload asset artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}
+          path: dist/${{ matrix.asset_name }}-${{ github.ref_name }}.tar.bz2
+          if-no-files-found: error
+
+  release:
+    name: Create draft release
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Download release assets
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create draft GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          files: dist/*.tar.bz2
