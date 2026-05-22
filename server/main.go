@@ -22,7 +22,7 @@ import (
 	"golang.org/x/net/websocket"
 )
 
-const version = "v1.2.0"
+const version = "v1.3.0"
 
 //go:embed templates/*
 var content embed.FS
