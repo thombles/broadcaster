@@ -10,24 +10,26 @@ import (
 )
 
 type RadioConfig struct {
-	GpioDevice string
-	PTTPin     int
-	COSPin     int
-	ServerURL  string
-	Token      string
-	CachePath  string
-	TimeZone   string
+	GpioDevice              string
+	PTTPin                  int
+	COSPin                  int
+	ServerURL               string
+	Token                   string
+	CachePath               string
+	TimeZone                string
+	AudioBufferMilliseconds int
 }
 
 func NewRadioConfig() RadioConfig {
 	return RadioConfig{
-		GpioDevice: "gpiochip0",
-		PTTPin:     -1,
-		COSPin:     -1,
-		ServerURL:  "",
-		Token:      "",
-		CachePath:  "",
-		TimeZone:   "Local",
+		GpioDevice:              "gpiochip0",
+		PTTPin:                  -1,
+		COSPin:                  -1,
+		ServerURL:               "",
+		Token:                   "",
+		CachePath:               "",
+		TimeZone:                "Local",
+		AudioBufferMilliseconds: 500,
 	}
 }
 
@@ -60,6 +62,9 @@ func (c *RadioConfig) ApplyDefaults() {
 			log.Fatal(err)
 		}
 		c.CachePath = dir
+	}
+	if c.AudioBufferMilliseconds <= 0 {
+		c.AudioBufferMilliseconds = 500
 	}
 }
 

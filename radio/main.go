@@ -24,6 +24,7 @@ const version = "v1.2.0"
 const sampleRate = 44100
 
 var config RadioConfig = NewRadioConfig()
+var audioBufferDuration = 500 * time.Millisecond
 
 func main() {
 	configFlag := flag.String("c", "", "path to configuration file")
@@ -42,8 +43,12 @@ func main() {
 	config.LoadFromFile(*configFlag)
 	statusCollector.Config <- config
 
+	audioBufferDuration = time.Duration(config.AudioBufferMilliseconds) * time.Millisecond
 	playbackSampleRate := beep.SampleRate(sampleRate)
-	speaker.Init(playbackSampleRate, playbackSampleRate.N(time.Second/10))
+	if err := speaker.Init(playbackSampleRate, playbackSampleRate.N(audioBufferDuration)); err != nil {
+		log.Fatal("Unable to initialize audio speaker:", err)
+	}
+	log.Println("Audio output configured at", sampleRate, "Hz with", audioBufferDuration, "buffer")
 
 	if config.PTTPin != -1 {
 		InitRaspberryPiPTT(config.PTTPin, config.GpioDevice)
@@ -334,6 +339,12 @@ entries:
 		select {
 		case <-done:
 			log.Println("Audio playback complete")
+			select {
+			case <-time.After(audioBufferDuration):
+			case <-cancel:
+				log.Println("Playlist aborting during audio buffer drain")
+				aborting = true
+			}
 		case <-cancel:
 			log.Println("Playlist aborting as requested")
 			aborting = true
