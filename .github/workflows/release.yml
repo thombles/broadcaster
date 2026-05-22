@@ -76,38 +76,49 @@ jobs:
       - name: Install cross-compilation dependencies
         if: matrix.cgo_enabled == '1'
         run: |
+          set -euxo pipefail
+
           native_arch="$(dpkg --print-architecture)"
           target_arch="${{ matrix.apt_arch }}"
           codename="$(. /etc/os-release && echo "${VERSION_CODENAME}")"
 
-          for sources_file in /etc/apt/sources.list.d/*.sources; do
+          sudo mkdir -p /etc/apt/disabled-sources
+          for sources_file in /etc/apt/sources.list /etc/apt/sources.list.d/*.sources /etc/apt/sources.list.d/*.list; do
             [ -e "${sources_file}" ] || continue
-            sudo awk -v arch="${native_arch}" '
-              BEGIN { RS=""; ORS="\n\n" }
-              /^Types: deb/ && $0 !~ /^Architectures:/ {
-                sub(/^Types: deb\n/, "Types: deb\nArchitectures: " arch "\n")
-              }
-              { print }
-            ' "${sources_file}" | sudo tee "${sources_file}.tmp" >/dev/null
-            sudo mv "${sources_file}.tmp" "${sources_file}"
+            sudo mv "${sources_file}" "/etc/apt/disabled-sources/$(basename "${sources_file}").disabled"
           done
 
-          for sources_file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list; do
-            [ -e "${sources_file}" ] || continue
-            sudo sed -i -E "s#^deb http#deb [arch=${native_arch}] http#" "${sources_file}"
-          done
+          {
+            echo "Types: deb"
+            echo "Architectures: ${native_arch}"
+            echo "URIs: http://archive.ubuntu.com/ubuntu"
+            echo "Suites: ${codename} ${codename}-updates ${codename}-backports"
+            echo "Components: main restricted universe multiverse"
+            echo "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg"
+            echo
+            echo "Types: deb"
+            echo "Architectures: ${native_arch}"
+            echo "URIs: http://security.ubuntu.com/ubuntu"
+            echo "Suites: ${codename}-security"
+            echo "Components: main restricted universe multiverse"
+            echo "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg"
+          } | sudo tee /etc/apt/sources.list.d/ubuntu-native.sources >/dev/null
 
-          cat <<EOF | sudo tee "/etc/apt/sources.list.d/ubuntu-ports-${target_arch}.sources" >/dev/null
-          Types: deb
-          Architectures: ${target_arch}
-          URIs: http://ports.ubuntu.com/ubuntu-ports
-          Suites: ${codename} ${codename}-updates ${codename}-security
-          Components: main restricted universe multiverse
-          Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
-          EOF
+          {
+            echo "Types: deb"
+            echo "Architectures: ${target_arch}"
+            echo "URIs: http://ports.ubuntu.com/ubuntu-ports"
+            echo "Suites: ${codename} ${codename}-updates ${codename}-security"
+            echo "Components: main restricted universe multiverse"
+            echo "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg"
+          } | sudo tee "/etc/apt/sources.list.d/ubuntu-ports-${target_arch}.sources" >/dev/null
 
-          sudo dpkg --add-architecture ${{ matrix.apt_arch }}
+          sudo dpkg --add-architecture "${target_arch}"
           sudo apt-get update
+          apt-cache policy \
+            ${{ matrix.apt_compiler }} \
+            libasound2-dev:${{ matrix.apt_arch }} \
+            pkg-config
           sudo apt-get install -y \
             ${{ matrix.apt_compiler }} \
             libasound2-dev:${{ matrix.apt_arch }} \
