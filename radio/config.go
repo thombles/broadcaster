@@ -56,6 +56,19 @@ func (c *RadioConfig) Validate() error {
 }
 
 func (c *RadioConfig) ApplyDefaults() {
+	// Normalise ServerURL so a trailing slash doesn't produce double-slash
+	// request paths ("//radio-ws", "//file-downloads/...") in WebsocketURL()
+	// and DownloadSingle(). Go's ServeMux answers such paths with a 301
+	// redirect, which websocket clients never follow, so through a proxy
+	// that doesn't collapse slashes the radio cannot connect at all.
+	if strings.HasSuffix(c.ServerURL, "/") {
+		trimmed := strings.TrimRight(c.ServerURL, "/")
+		// Guard against degenerating "http://" into "http:"
+		if trimmed != "" && !strings.HasSuffix(trimmed, ":") {
+			log.Println("Normalising ServerURL", c.ServerURL, "->", trimmed)
+			c.ServerURL = trimmed
+		}
+	}
 	if c.CachePath == "" {
 		dir, err := os.MkdirTemp("", "broadcast")
 		if err != nil {
