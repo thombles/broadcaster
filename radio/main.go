@@ -291,13 +291,14 @@ entries:
 		cos.WaitForChannelClear()
 
 		// then play
-		statusCollector.PlaylistBeginPlayback <- BeginPlaybackStatus{
-			Playlist: playlist.Name,
-			Filename: p.Filename,
-		}
 		f, err := os.Open(filepath.Join(config.CachePath, p.Filename))
 		if err != nil {
 			log.Println("Couldn't open file for playlist", p.Filename)
+			statusCollector.PlaylistEntryError <- PlaylistEntryErrorStatus{
+				Playlist: playlist.Name,
+				Filename: p.Filename,
+				Error:    "could not open file: " + err.Error(),
+			}
 			continue
 		}
 		log.Println("Playing file", p.Filename)
@@ -313,7 +314,19 @@ entries:
 		}
 		if err != nil {
 			log.Println("Could not decode media file", err)
+			statusCollector.PlaylistEntryError <- PlaylistEntryErrorStatus{
+				Playlist: playlist.Name,
+				Filename: p.Filename,
+				Error:    "could not decode file: " + err.Error(),
+			}
 			continue
+		}
+		// Only announce playback once the file is open and decoding, so
+		// the status page never shows "playing" for a file that never
+		// sounds; failures are reported as an explicit error status.
+		statusCollector.PlaylistBeginPlayback <- BeginPlaybackStatus{
+			Playlist: playlist.Name,
+			Filename: p.Filename,
 		}
 		defer streamer.Close()
 

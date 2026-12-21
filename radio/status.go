@@ -23,12 +23,19 @@ type BeginPlaybackStatus struct {
 	Filename string
 }
 
+type PlaylistEntryErrorStatus struct {
+	Playlist string
+	Filename string
+	Error    string
+}
+
 type StatusCollector struct {
 	Websocket                   chan *websocket.Conn
 	PlaylistBeginIdle           chan bool
 	PlaylistBeginDelay          chan BeginDelayStatus
 	PlaylistBeginWaitForChannel chan BeginWaitForChannelStatus
 	PlaylistBeginPlayback       chan BeginPlaybackStatus
+	PlaylistEntryError          chan PlaylistEntryErrorStatus
 	PTT                         chan bool
 	COS                         chan bool
 	Config                      chan RadioConfig
@@ -44,6 +51,7 @@ func NewStatusCollector() StatusCollector {
 		PlaylistBeginDelay:          make(chan BeginDelayStatus),
 		PlaylistBeginWaitForChannel: make(chan BeginWaitForChannelStatus),
 		PlaylistBeginPlayback:       make(chan BeginPlaybackStatus),
+		PlaylistEntryError:          make(chan PlaylistEntryErrorStatus),
 		PTT:                         make(chan bool),
 		COS:                         make(chan bool),
 		Config:                      make(chan RadioConfig),
@@ -88,6 +96,7 @@ func runStatusCollector(sc StatusCollector) {
 			msg.PlaybackSecondsElapsed = 0
 			msg.Playlist = ""
 			msg.Filename = ""
+			msg.Error = ""
 			// Update things more slowly when nothing's playing
 			ticker = time.NewTicker(time.Second * time.Duration(30))
 		case delay := <-sc.PlaylistBeginDelay:
@@ -97,6 +106,7 @@ func runStatusCollector(sc StatusCollector) {
 			msg.PlaybackSecondsElapsed = 0
 			msg.Playlist = delay.Playlist
 			msg.Filename = delay.Filename
+			msg.Error = ""
 			// Align ticker with start of state change, make sure it's faster
 			ticker = time.NewTicker(time.Second * time.Duration(1))
 		case wait := <-sc.PlaylistBeginWaitForChannel:
@@ -106,6 +116,7 @@ func runStatusCollector(sc StatusCollector) {
 			msg.PlaybackSecondsElapsed = 0
 			msg.Playlist = wait.Playlist
 			msg.Filename = wait.Filename
+			msg.Error = ""
 			ticker = time.NewTicker(time.Second * time.Duration(1))
 		case playback := <-sc.PlaylistBeginPlayback:
 			msg.Status = protocol.StatusPlaying
@@ -114,6 +125,16 @@ func runStatusCollector(sc StatusCollector) {
 			msg.PlaybackSecondsElapsed = 0
 			msg.Playlist = playback.Playlist
 			msg.Filename = playback.Filename
+			msg.Error = ""
+			ticker = time.NewTicker(time.Second * time.Duration(1))
+		case entryErr := <-sc.PlaylistEntryError:
+			msg.Status = protocol.StatusError
+			msg.DelaySecondsRemaining = 0
+			msg.WaitingForChannelSeconds = 0
+			msg.PlaybackSecondsElapsed = 0
+			msg.Playlist = entryErr.Playlist
+			msg.Filename = entryErr.Filename
+			msg.Error = entryErr.Error
 			ticker = time.NewTicker(time.Second * time.Duration(1))
 		case ptt := <-sc.PTT:
 			msg.PTT = ptt

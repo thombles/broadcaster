@@ -28,6 +28,7 @@ const (
 	StatusDelay        = "delay"
 	StatusChannelInUse = "channel_in_use"
 	StatusPlaying      = "playing"
+	StatusError        = "error"
 )
 
 // Base message type to determine what type of payload is expected.
@@ -83,6 +84,9 @@ type StatusMessage struct {
 	PTT         bool
 	COS         bool
 	FilesInSync bool
+
+	// Description of a playback failure - only set in error status
+	Error string
 
 	// Timestamp of the current time on this radio, using LocalTimeFormat
 	LocalTime string

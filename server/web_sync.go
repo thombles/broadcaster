@@ -118,6 +118,9 @@ func sendRadioStatusToWeb(ws *websocket.Conn) error {
 		} else if v.Status == protocol.StatusPlaying {
 			statusText = fmt.Sprintf("Playing: %d:%02d", v.PlaybackSecondsElapsed/60, v.PlaybackSecondsElapsed%60)
 			disableCancel = false
+		} else if v.Status == protocol.StatusError {
+			statusText = "Error: " + v.Error
+			disableCancel = false
 		}
 		if !v.FilesInSync {
 			// Surface sync failure in the status text itself, not only in
