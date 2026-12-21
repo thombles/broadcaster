@@ -263,6 +263,9 @@ func playlistWorker(ch <-chan []protocol.PlaylistSpec, stop <-chan bool) {
 func playPlaylist(playlist protocol.PlaylistSpec, playbackFinished chan<- error, cancel <-chan bool) {
 	startTime := time.Now()
 	log.Println("Beginning playback of playlist", playlist.Name)
+	if !filesInSync.Load() {
+		log.Println("WARNING: starting playlist", playlist.Name, "while files are out of sync with the server - entries may be skipped")
+	}
 entries:
 	for _, p := range playlist.Entries {
 		// delay

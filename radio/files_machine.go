@@ -12,9 +12,14 @@ import (
 	"path"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 
 	"code.octet-stream.net/broadcaster/internal/protocol"
 )
+
+// filesInSync mirrors the FilesInSync status for goroutines (such as
+// playPlaylist) that need to read it without consuming the status channel.
+var filesInSync atomic.Bool
 
 type FilesMachine struct {
 	specs     []protocol.FileSpec
@@ -105,7 +110,9 @@ func (m *FilesMachine) refreshMissing() {
 	} else {
 		log.Println("All files are in sync with server")
 	}
-	statusCollector.FilesInSync <- len(m.missing) == 0
+	inSync := len(m.missing) == 0
+	filesInSync.Store(inSync)
+	statusCollector.FilesInSync <- inSync
 }
 
 func (m *FilesMachine) IsCacheComplete() bool {
