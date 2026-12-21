@@ -587,6 +587,18 @@ func submitPlaylist(w http.ResponseWriter, r *http.Request) {
 				cleanedEntries = append(cleanedEntries, e)
 			}
 		}
+		// Reject entries referencing files that don't exist rather than
+		// storing a filename the radios will skip at air time.
+		existing := make(map[string]bool)
+		for _, f := range files.Files() {
+			existing[f.Name] = true
+		}
+		for _, e := range cleanedEntries {
+			if e.Filename != "" && !existing[e.Filename] {
+				http.Error(w, fmt.Sprintf("Playlist entry references unknown file %q", e.Filename), http.StatusBadRequest)
+				return
+			}
+		}
 
 		if id != 0 {
 			db.UpdatePlaylist(p)
@@ -690,6 +702,18 @@ func deleteFile(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		filename := r.Form.Get("filename")
 		if filename == "" {
+			return
+		}
+		// Refuse to delete a file that playlists still reference: the
+		// playlist entries would keep the old filename and the radios
+		// would skip the entry at air time.
+		referencing := db.GetPlaylistsReferencingFile(filename)
+		if len(referencing) > 0 {
+			names := make([]string, 0, len(referencing))
+			for _, p := range referencing {
+				names = append(names, p.Name)
+			}
+			http.Error(w, fmt.Sprintf("Cannot delete %q: it is referenced by playlist(s) %s. Remove it from those playlists first.", filename, strings.Join(names, ", ")), http.StatusConflict)
 			return
 		}
 		files.Delete(filename)

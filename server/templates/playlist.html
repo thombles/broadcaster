@@ -47,9 +47,12 @@
         then play
         <select name="filename">{{$f := .Filename}}
           <option value="">(no file selected)</option>
+          {{$missing := ne $f ""}}
           {{range $.Files}}
+          {{if eq . $f}}{{$missing = false}}{{end}}
           <option value="{{.}}" {{if eq . $f }} selected="selected" {{end}}>{{.}}</option>
           {{end}}
+          {{if $missing}}<option value="{{$f}}" selected="selected">(missing: {{$f}})</option>{{end}}
         </select>
         <a href="#" onclick="deleteItem(this)">(Delete)</a>
         </p>

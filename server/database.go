@@ -214,6 +214,25 @@ func (d *Database) GetEntriesForPlaylist(playlistId int) []PlaylistEntry {
 	return ret
 }
 
+// GetPlaylistsReferencingFile returns the playlists that have an entry
+// referencing the given filename.
+func (d *Database) GetPlaylistsReferencingFile(filename string) []Playlist {
+	ret := make([]Playlist, 0)
+	rows, err := d.sqldb.Query("SELECT DISTINCT p.id, p.enabled, p.name, p.start_time FROM playlists p JOIN playlist_entries e ON e.playlist_id = p.id WHERE e.filename = ? ORDER BY p.name ASC", filename)
+	if err != nil {
+		return ret
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p Playlist
+		if err := rows.Scan(&p.Id, &p.Enabled, &p.Name, &p.StartTime); err != nil {
+			return ret
+		}
+		ret = append(ret, p)
+	}
+	return ret
+}
+
 func (d *Database) GetRadio(radioId int) (Radio, error) {
 	var r Radio
 	err := d.sqldb.QueryRow("SELECT id, name, token FROM radios WHERE id = ?", radioId).Scan(&r.Id, &r.Name, &r.Token)
