@@ -119,6 +119,12 @@ func sendRadioStatusToWeb(ws *websocket.Conn) error {
 			statusText = fmt.Sprintf("Playing: %d:%02d", v.PlaybackSecondsElapsed/60, v.PlaybackSecondsElapsed%60)
 			disableCancel = false
 		}
+		if !v.FilesInSync {
+			// Surface sync failure in the status text itself, not only in
+			// the FilesInSync flag, so a radio that cannot download its
+			// files is obvious on the status page.
+			statusText = strings.TrimSpace(statusText + " (files out of sync)")
+		}
 		playlist := v.Playlist
 		if playlist == "" {
 			playlist = "-"

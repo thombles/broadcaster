@@ -3,11 +3,13 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"code.octet-stream.net/broadcaster/internal/protocol"
 )
@@ -16,6 +18,11 @@ type FilesMachine struct {
 	specs     []protocol.FileSpec
 	cachePath string
 	missing   []string
+	// mu serialises cache refreshes against in-progress downloads: both
+	// touch the cache directory, and a refresh must not delete a file
+	// that is currently being downloaded. m.missing is only ever
+	// accessed from the filesWorker goroutine and needs no locking.
+	mu sync.Mutex
 }
 
 func NewFilesMachine(cachePath string) FilesMachine {
@@ -28,11 +35,21 @@ func NewFilesMachine(cachePath string) FilesMachine {
 }
 
 func (m *FilesMachine) UpdateSpecs(specs []protocol.FileSpec) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.specs = specs
-	m.RefreshMissing()
+	m.refreshMissing()
 }
 
 func (m *FilesMachine) RefreshMissing() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.refreshMissing()
+}
+
+// refreshMissing recomputes the missing-file list and prunes the cache.
+// Callers must hold m.mu.
+func (m *FilesMachine) refreshMissing() {
 	// Delete any files in the cache dir who are not in the spec
 	entries, err := os.ReadDir(m.cachePath)
 	if err != nil {
@@ -99,20 +116,73 @@ func (m *FilesMachine) NextFile() string {
 	return next
 }
 
-func (m *FilesMachine) DownloadSingle(filename string, downloadResult chan<- error) {
-	log.Println("Downloading", filename)
-	out, err := os.Create(filepath.Join(m.cachePath, filename))
-	if err != nil {
-		downloadResult <- err
-		return
+// expectedHash returns the SHA-256 hash the server expects for filename,
+// or "" if filename is not in the current spec. Callers must hold m.mu.
+func (m *FilesMachine) expectedHash(filename string) string {
+	for _, spec := range m.specs {
+		if spec.Name == filename {
+			return spec.Hash
+		}
 	}
-	defer out.Close()
+	return ""
+}
+
+// DownloadSingle downloads filename into the cache. The result is sent on
+// downloadResult once the download has finished; the mutex is not held
+// while sending so the filesWorker goroutine can never deadlock against
+// a refresh it is itself waiting on.
+func (m *FilesMachine) DownloadSingle(filename string, downloadResult chan<- error) {
+	downloadResult <- m.downloadSingle(filename)
+}
+
+func (m *FilesMachine) downloadSingle(filename string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	log.Println("Downloading", filename)
+	// Download to a temporary file in the cache directory and rename it
+	// into place only on success, so a failed download never leaves a
+	// partial or zero-byte file behind. Stale temp files from a crash are
+	// pruned by refreshMissing as extraneous files.
+	tmp, err := os.CreateTemp(m.cachePath, ".download-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	// No-op once the file has been renamed away on success.
+	defer os.Remove(tmpName)
+
 	resp, err := http.Get(config.ServerURL + "/file-downloads/" + filename)
 	if err != nil {
-		downloadResult <- err
-		return
+		tmp.Close()
+		return err
 	}
 	defer resp.Body.Close()
-	_, err = io.Copy(out, resp.Body)
-	downloadResult <- err
+
+	if resp.StatusCode != http.StatusOK {
+		tmp.Close()
+		return fmt.Errorf("download of %s failed: server returned %s", filename, resp.Status)
+	}
+
+	hasher := sha256.New()
+	if _, err := io.Copy(io.MultiWriter(tmp, hasher), resp.Body); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+
+	// Verify the content against the spec before accepting it, so a
+	// corrupt or wrong response puts the radio on the slow error retry
+	// path instead of a tight download-fail-retry loop.
+	if expected := m.expectedHash(filename); expected != "" && hex.EncodeToString(hasher.Sum(nil)) != expected {
+		return fmt.Errorf("download of %s failed: hash mismatch", filename)
+	}
+
+	if err := os.Rename(tmpName, filepath.Join(m.cachePath, filename)); err != nil {
+		return err
+	}
+	log.Println("Downloaded", filename)
+	return nil
 }
