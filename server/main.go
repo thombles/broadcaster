@@ -112,10 +112,25 @@ func main() {
 	http.Handle("/radio-ws", websocket.Handler(RadioSync))
 	http.Handle("/web-ws", websocket.Handler(WebSync))
 
-	err := http.ListenAndServe(config.BindAddress+":"+strconv.Itoa(config.Port), nil)
+	err := http.ListenAndServe(config.BindAddress+":"+strconv.Itoa(config.Port), collapseLeadingSlashes(http.DefaultServeMux))
 	if err != nil {
 		log.Fatal(err)
 	}
+}
+
+// collapseLeadingSlashes rewrites request paths with duplicated leading
+// slashes ("//radio-ws") to the canonical single-slash form before they
+// reach the mux, so correct behaviour does not depend on the reverse
+// proxy in front. A rewrite (not a redirect) is used because websocket
+// clients never follow redirects.
+func collapseLeadingSlashes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "//") {
+			r.URL.Path = "/" + strings.TrimLeft(r.URL.Path, "/")
+			r.URL.RawPath = ""
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 type DispositionMiddleware struct {
