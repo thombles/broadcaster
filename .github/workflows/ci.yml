@@ -1,0 +1,34 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # Required to compile the radio package (its speaker library uses
+      # ALSA via cgo) and to build the radio binary for the integration
+      # tests. The integration tests run the real radio binary; it
+      # initialises an audio device at startup, which works headless on
+      # the runner (ALSA provides a null output), and the tests skip
+      # cleanly on machines where no device can be opened.
+      - name: Install ALSA development package
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev pkg-config
+
+      - name: Run tests
+        run: go test ./...
