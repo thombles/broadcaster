@@ -321,6 +321,10 @@ entries:
 		}
 		if err != nil {
 			log.Println("Could not decode media file", err)
+			// mp3.Decode and wav.Decode do not close the supplied file on
+			// error, so close it here to avoid leaking a descriptor for
+			// every entry that fails to decode.
+			f.Close()
 			statusCollector.PlaylistEntryError <- PlaylistEntryErrorStatus{
 				Playlist: playlist.Name,
 				Filename: p.Filename,
