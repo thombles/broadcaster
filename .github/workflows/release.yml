@@ -119,7 +119,16 @@ jobs:
             ${{ matrix.apt_compiler }} \
             libasound2-dev:${{ matrix.apt_arch }} \
             pkg-config
-          sudo apt-get install -y \
+          # The ubuntu-26.04 runner image carries preinstalled native packages
+          # newer than the versions currently published for the target arch.
+          # libc6, libgcc-s1, libstdc++6 and gcc-16-base are Multi-Arch: same,
+          # so installing the target-arch ALSA packages forces apt to equalise
+          # versions across architectures; with the image's copies newer than
+          # every current pocket that means downgrading the preinstalled native
+          # packages (and their exact-version dependents), which apt refuses
+          # without this flag. Safe here: the VM is ephemeral and the ARM
+          # binary is built with the explicit cross CC, not the native toolchain.
+          sudo apt-get install -y --allow-downgrades \
             ${{ matrix.apt_compiler }} \
             libasound2-dev:${{ matrix.apt_arch }} \
             pkg-config
