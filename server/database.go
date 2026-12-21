@@ -42,14 +42,13 @@ func InitDatabase() {
 	CREATE TABLE IF NOT EXISTS playlist_entries (id INTEGER PRIMARY KEY AUTOINCREMENT, playlist_id INTEGER, position INTEGER, filename TEXT, delay_seconds INTEGER, is_relative INTEGER, CONSTRAINT fk_playlists FOREIGN KEY (playlist_id) REFERENCES playlists(id) ON DELETE CASCADE);
 	CREATE TABLE IF NOT EXISTS radios (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, token TEXT);
 	CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT UNIQUE, password_hash TEXT, is_admin INTEGER);
-
-	DELETE FROM sessions WHERE expiry < CURRENT_TIMESTAMP;
 	`
 	_, err = db.sqldb.Exec(sqlStmt)
 	if err != nil {
 		log.Printf("%q: %s\n", err, sqlStmt)
 		return
 	}
+	db.purgeExpiredSessions()
 }
 
 func (d *Database) CloseDatabase() {
@@ -63,13 +62,64 @@ func (d *Database) InsertSession(user string, token string, expiry time.Time) {
 	}
 }
 
+// parseSessionExpiry parses a stored session expiry. The sqlite driver
+// writes time.Time values as RFC3339 with a local offset, but older rows
+// may use other formats, so several layouts are accepted. Unparseable
+// values are treated as expired by callers (fail closed).
+func parseSessionExpiry(s string) (time.Time, error) {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02 15:04:05"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, errors.New("unparseable session expiry")
+}
+
 func (d *Database) GetUserNameForSession(token string) (string, error) {
-	var username string
-	err := d.sqldb.QueryRow("SELECT username FROM sessions WHERE token = ? AND expiry > CURRENT_TIMESTAMP", token).Scan(&username)
+	// The expiry comparison happens in Go, not SQL: the driver stores
+	// time.Time as RFC3339 text (with a 'T' separator and a local
+	// offset), which does not compare correctly against CURRENT_TIMESTAMP
+	// as a plain string - such comparisons always passed, so sessions
+	// never actually expired.
+	var username, expiryStr string
+	err := d.sqldb.QueryRow("SELECT username, expiry FROM sessions WHERE token = ?", token).Scan(&username, &expiryStr)
 	if err != nil {
 		return "", errors.New("no matching token")
 	}
+	expiry, err := parseSessionExpiry(expiryStr)
+	if err != nil || !time.Now().Before(expiry) {
+		return "", errors.New("session expired")
+	}
 	return username, nil
+}
+
+// purgeExpiredSessions deletes sessions whose expiry has passed. It runs
+// at startup in place of a SQL DELETE because expiry values are stored as
+// RFC3339 text and cannot be compared reliably in SQL (see
+// GetUserNameForSession).
+func (d *Database) purgeExpiredSessions() {
+	rows, err := d.sqldb.Query("SELECT token, expiry FROM sessions")
+	if err != nil {
+		log.Println("Could not list sessions for purge:", err)
+		return
+	}
+	defer rows.Close()
+	var expired []string
+	for rows.Next() {
+		var token, expiryStr string
+		if err := rows.Scan(&token, &expiryStr); err != nil {
+			continue
+		}
+		expiry, err := parseSessionExpiry(expiryStr)
+		if err != nil || !time.Now().Before(expiry) {
+			expired = append(expired, token)
+		}
+	}
+	for _, token := range expired {
+		if _, err := d.sqldb.Exec("DELETE FROM sessions WHERE token = ?", token); err != nil {
+			log.Println("Could not purge expired session:", err)
+		}
+	}
 }
 
 func (d *Database) GetUser(username string) (User, error) {
