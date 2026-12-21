@@ -7,7 +7,9 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"sync"
 
@@ -152,7 +154,18 @@ func (m *FilesMachine) downloadSingle(filename string) error {
 	// No-op once the file has been renamed away on success.
 	defer os.Remove(tmpName)
 
-	resp, err := http.Get(config.ServerURL + "/file-downloads/" + filename)
+	// Build the URL properly so filenames containing spaces, '%', '?',
+	// '#' or non-ASCII bytes are percent-encoded rather than misparsed
+	// (previously they only survived because the HTTP client happened
+	// to re-encode the path when writing the request).
+	u, err := url.Parse(config.ServerURL)
+	if err != nil {
+		tmp.Close()
+		return fmt.Errorf("invalid ServerURL %q: %w", config.ServerURL, err)
+	}
+	u.Path = path.Join(u.Path, "file-downloads", filename)
+	u.RawPath = ""
+	resp, err := http.Get(u.String())
 	if err != nil {
 		tmp.Close()
 		return err
