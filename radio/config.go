@@ -82,7 +82,13 @@ func (c *RadioConfig) ApplyDefaults() {
 }
 
 func (c *RadioConfig) WebsocketURL() string {
-	addr := strings.Replace(c.ServerURL, "https://", "wss://", -1)
-	addr = strings.Replace(addr, "http://", "ws://", -1)
+	// Replace the scheme prefix only; strings.Replace with -1 would
+	// replace every occurrence of "https://"/"http://" in the address.
+	addr := c.ServerURL
+	if strings.HasPrefix(addr, "https://") {
+		addr = "wss://" + strings.TrimPrefix(addr, "https://")
+	} else if strings.HasPrefix(addr, "http://") {
+		addr = "ws://" + strings.TrimPrefix(addr, "http://")
+	}
 	return addr + "/radio-ws"
 }
