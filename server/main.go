@@ -34,6 +34,9 @@ var staticFiles embed.FS
 
 var config ServerConfig = NewServerConfig()
 
+// debugLogging enables verbose request logging (set BROADCASTER_DEBUG=1).
+var debugLogging = os.Getenv("BROADCASTER_DEBUG") != ""
+
 func main() {
 	configFlag := flag.String("c", "", "path to configuration file")
 	addUserFlag := flag.Bool("a", false, "interactively add an admin user then exit")
@@ -120,7 +123,12 @@ type DispositionMiddleware struct {
 }
 
 func (m DispositionMiddleware) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	log.Println("path", r.URL.Path)
+	// Log at debug level only: during a download retry storm this line
+	// flooded the journal. Log the escaped path because r.URL.Path is
+	// decoded, which makes a still-encoded %20 easy to misread.
+	if debugLogging {
+		log.Println("file-download request:", r.Method, r.URL.EscapedPath())
+	}
 	if r.URL.Path != "/file-downloads/" {
 		w.Header().Add("Content-Disposition", "attachment")
 	}
