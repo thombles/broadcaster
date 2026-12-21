@@ -709,6 +709,11 @@ func uploadFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
+	ext := strings.ToLower(filepath.Ext(handler.Filename))
+	if ext != ".wav" && ext != ".mp3" {
+		http.Error(w, "Only .wav and .mp3 files are supported", http.StatusBadRequest)
+		return
+	}
 	path := filepath.Join(files.Path(), filepath.Base(handler.Filename))
 	f, err := os.Create(path)
 	if err != nil {

@@ -311,6 +311,13 @@ entries:
 			streamer, format, err = wav.Decode(f)
 		} else {
 			log.Println("Unrecognised file extension (.wav and .mp3 supported), moving on")
+			f.Close()
+			statusCollector.PlaylistEntryError <- PlaylistEntryErrorStatus{
+				Playlist: playlist.Name,
+				Filename: p.Filename,
+				Error:    "unrecognised file extension (only .wav and .mp3 are supported)",
+			}
+			continue
 		}
 		if err != nil {
 			log.Println("Could not decode media file", err)
